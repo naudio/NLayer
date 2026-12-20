@@ -12,7 +12,7 @@ section matching the version being shipped:
 <!-- Lines wrapped in HTML comments are stripped before the notes reach NuGet
      and the GitHub Release, so use them for contributor-facing reminders. -->
 
-### Unreleased
+### 3.1.0 (20 Dec 2026)
 
 - **Fixed Layer III short blocks scaling the top scalefactor band with the
   wrong window's gain** (issue #64). In band 12 (above about 15.6 kHz at
@@ -34,24 +34,35 @@ section matching the version being shipped:
   value was ignored, and the intensity scale was taken from the left channel
   instead of the right.
 - **Fixed MPEG-2 Layer III mixed blocks** using the wrong long/short split
-  (line 54 instead of 36) and reading 8 long-band scalefactors instead of 6.
+  (line 54 instead of 36) and reading 8 long-band scalefactors instead of 6
+  (issue #67).
 - **Fixed MPEG-2.5 8 kHz Layer III short and mixed blocks** (issue #70). Short
   blocks switched Huffman tables at line 36 instead of 72, so lines 36-71 were
   decoded with the wrong table. Mixed blocks left lines 36-71 out of both the
   long and the short part, so they kept the previous granule's data; they are
   now part of the long part, as in FFmpeg.
-- **Gapless trimming now follows the LAME spec.** A LAME tag's `delay` is the encoder's delay only; the decoder
-  now also skips the Layer III filterbank's 529 samples and trims `padding − 529` at the end. Output from
-  LAME-tagged files used to start with 529 samples of warm-up and stop 529 samples before the real end. The
-  trimmed `Length` is unchanged (it is clamped when the padding is under 529, so it never exceeds what can be read).
-- **MP3s encoded by FFmpeg are trimmed.** Their LAME tag carries FFmpeg's encoder name (`Lavc…`, `Lavf…`) and was
-  ignored. Delay and padding now always come from one source (the LAME tag, else iTunSMPB).
-- **Seeking lands on the exact sample.** `Position` counts in the trimmed timeline, and a seek resumes on exactly
-  the requested sample instead of a frame boundary. It pre-rolls as many frames as the stream's bit reservoir can
-  reach back (up to 25 at 8 kbps), so the target frame is no longer dropped, which used to resume playback a frame
-  late at low bitrates and after a VBR seek. Seeks past the end now throw consistently.
-- Fixed a frame whose main data reaches back past a seek or resync being decoded from stale reservoir bytes
-  (audible as a burst of noise) instead of being skipped.
+- **Gapless trimming now follows the LAME spec** (#73). A LAME tag's `delay`
+  is the encoder's delay only, so the decoder now also skips the Layer III
+  filterbank's 529 samples and trims `padding - 529` at the end. Output from
+  LAME-tagged files used to start with 529 samples of warm-up and stop 529
+  samples before the real end. The trimmed `Length` is unchanged (it is clamped
+  when the padding is under 529, so it never exceeds what can be read).
+- **MP3s encoded by FFmpeg are now trimmed** (#73). Their LAME tag carries
+  FFmpeg's encoder name (`Lavc...`, `Lavf...`) and was ignored. Delay and
+  padding now always come from one source: the LAME tag, else iTunSMPB.
+- **Seeking lands on the exact sample** (#73). `Position` now counts in the
+  trimmed timeline, and a seek resumes on exactly the requested sample instead
+  of a frame boundary. A seek pre-rolls as many frames as the stream's bit
+  reservoir can reach back (up to 25 at 8 kbps), so the target frame is no
+  longer dropped; it used to resume playback a frame late at low bitrates and
+  after a VBR seek. Seeking past the end now always throws
+  `ArgumentOutOfRangeException`; seeking to `Length` is allowed.
+- **Fixed a frame decoded from stale bit-reservoir bytes** after a seek or
+  resync, audible as a burst of noise, when its main data reached back past the
+  reset (#73). Such frames are now skipped.
+
+Thanks @christosk92 for the gapless and seeking work, checked sample by sample
+against FFmpeg.
 
 ### 3.0.1 (4 Nov 2026)
 
