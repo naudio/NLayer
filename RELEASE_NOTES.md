@@ -20,6 +20,12 @@ section matching the version being shipped:
   `subblock_gain`, so frames whose windows had different subblock gains
   decoded those high frequencies at the wrong level. Thanks @Screaminlean for
   the report and fix.
+- **Fixed Layer III intensity stereo in short blocks** (issue #65). The top
+  scalefactor band (band 12) was processed at band 11's position, so band 11
+  was processed twice and band 12 not at all, and it was intensity-coded even
+  where the right channel had data. The search for where intensity coding
+  starts in each window also stopped after one band, so windows could be
+  intensity-coded over right-channel data.
 
 ### 3.0.1 (4 Nov 2026)
 
