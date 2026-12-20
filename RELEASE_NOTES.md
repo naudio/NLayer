@@ -14,6 +14,13 @@ section matching the version being shipped:
 
 ### Unreleased
 
+- **Fixed Layer III short blocks scaling the top scalefactor band with the
+  wrong window's gain** (issue #64). In band 12 (above about 15.6 kHz at
+  44.1 kHz), lines in windows 1 and 2 were dequantized with window 0's
+  `subblock_gain`, so frames whose windows had different subblock gains
+  decoded those high frequencies at the wrong level. Thanks @Screaminlean for
+  the report and fix.
+
 ### 3.0.1 (4 Nov 2026)
 
 - **Fixed Layer III frames being dropped or decoded as noise** when a frame's
