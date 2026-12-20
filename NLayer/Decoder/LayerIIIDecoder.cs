@@ -42,10 +42,6 @@ namespace NLayer.Decoder
     {
         const int SSLIMIT = 18;
 
-        // In a mixed block the two lowest subbands (36 lines) are long blocks and the
-        // rest are short blocks, at every sample rate.
-        const int MIXED_LONG_LINES = SSLIMIT * 2;
-
         #region Child Classes
 
         // This class is based on the Fluendo hybrid logic.
@@ -882,6 +878,12 @@ namespace NLayer.Decoder
 
         int[] _sfBandIndexL, _sfBandIndexS;
 
+        // The first line of short scalefactor band 3: 36, or 72 at 8 kHz. In a mixed
+        // block everything below it is long-block data and short blocks start at band 3;
+        // in any short-block granule it is also where Huffman region 1 starts. (At
+        // 8 kHz this follows FFmpeg, as the 8 kHz short bands don't break at line 36.)
+        int _shortBand3Line;
+
         // these are byte[] to save memory
         byte[] _cbLookupL = new byte[SSLIMIT * SBLIMIT], _cbLookupS = new byte[SSLIMIT * SBLIMIT], _cbwLookupS = new byte[SSLIMIT * SBLIMIT];
         int _cbLookupSR;
@@ -1020,6 +1022,8 @@ namespace NLayer.Decoder
                         }
                     }
                 }
+
+                _shortBand3Line = _sfBandIndexS[3] * 3;
 
                 _cbLookupSR = frame.SampleRate;
             }
@@ -1392,7 +1396,8 @@ namespace NLayer.Decoder
             int region1Start, region2Start;
             if (_blockSplitFlag[gr][ch] && _blockType[gr][ch] == 2)
             {
-                region1Start = 36;
+                // region 0 is the first three short bands (or the long part of a mixed block)
+                region1Start = _shortBand3Line;
                 region2Start = 576;
             }
             else
@@ -1470,7 +1475,7 @@ namespace NLayer.Decoder
             {
                 int cb, window;
 
-                if (_blockSplitFlag[gr][ch] && _blockType[gr][ch] == 2 && !(_mixedBlockFlag[gr][ch] && idx < MIXED_LONG_LINES))
+                if (_blockSplitFlag[gr][ch] && _blockType[gr][ch] == 2 && !(_mixedBlockFlag[gr][ch] && idx < _shortBand3Line))
                 {
                     // short / mixed short section
                     cb = _cbLookupS[idx];
@@ -1550,15 +1555,15 @@ namespace NLayer.Decoder
 
                         if (_mixedBlockFlag[gr][0])
                         {
-                            // the long bands below MIXED_LONG_LINES: if the right channel has
+                            // the long bands below short band 3: if the right channel has
                             // anything in the short part, none of them is intensity coded
-                            var boundary = lastValueIdx >= MIXED_LONG_LINES ? int.MaxValue
+                            var boundary = lastValueIdx >= _shortBand3Line ? int.MaxValue
                                          : lastValueIdx > -1 ? _cbLookupL[lastValueIdx]
                                          : -1;
-                            for (var sfb = 0; _sfBandIndexL[sfb] < MIXED_LONG_LINES; sfb++)
+                            for (var sfb = 0; _sfBandIndexL[sfb] < _shortBand3Line; sfb++)
                             {
                                 var start = _sfBandIndexL[sfb];
-                                var width = Math.Min(_sfBandIndexL[sfb + 1], MIXED_LONG_LINES) - start;
+                                var width = Math.Min(_sfBandIndexL[sfb + 1], _shortBand3Line) - start;
                                 ApplyStereoBand(start, width, sfb > boundary, 3, sfb, gr, midSide, lsf);
                             }
 
@@ -1761,8 +1766,8 @@ namespace NLayer.Decoder
 
             if (mixedBlock)
             {
-                // mixed... copy the first two bands and reorder the rest
-                Array.Copy(buf, 0, _reorderBuf, 0, SSLIMIT * 2);
+                // mixed... copy the long part and reorder the short bands from 3 up
+                Array.Copy(buf, 0, _reorderBuf, 0, _shortBand3Line);
 
                 sfb = 3;
             }

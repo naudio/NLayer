@@ -35,6 +35,11 @@ section matching the version being shipped:
   instead of the right.
 - **Fixed MPEG-2 Layer III mixed blocks** using the wrong long/short split
   (line 54 instead of 36) and reading 8 long-band scalefactors instead of 6.
+- **Fixed MPEG-2.5 8 kHz Layer III short and mixed blocks** (issue #70). Short
+  blocks switched Huffman tables at line 36 instead of 72, so lines 36-71 were
+  decoded with the wrong table. Mixed blocks left lines 36-71 out of both the
+  long and the short part, so they kept the previous granule's data; they are
+  now part of the long part, as in FFmpeg.
 
 ### 3.0.1 (4 Nov 2026)
 
