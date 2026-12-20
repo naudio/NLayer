@@ -1001,9 +1001,11 @@ namespace NLayer.Decoder
                     _cbLookupS[i] = (byte)cbS;
                 }
 
-                // set up the short block windows
+                // set up the short block windows: all 13 short-block bands, band 12
+                // included, so its lines in windows 1 and 2 get their own
+                // subblock_gain (issue #64)
                 int idx = 0;
-                for (cbS = 0; cbS < 12; cbS++)
+                for (cbS = 0; cbS < 13; cbS++)
                 {
                     var width = _sfBandIndexS[cbS + 1] - _sfBandIndexS[cbS];
                     for (int i = 0; i < 3; i++)
