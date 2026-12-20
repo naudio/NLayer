@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
+using System;
 using System.Windows.Forms;
 
 namespace TestApp
@@ -8,14 +6,13 @@ namespace TestApp
     static class Program
     {
         /// <summary>
-        /// The main entry point for the application.
+        /// The main entry point for the application. An MP3 path on the command line is opened at startup.
         /// </summary>
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new Form1());
+            ApplicationConfiguration.Initialize();
+            Application.Run(new MainForm(args.Length > 0 ? args[0] : null));
         }
     }
 }

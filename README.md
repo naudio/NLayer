@@ -88,6 +88,13 @@ dotnet test NLayer.sln -c Release
 Every push and pull request is built and tested by the `build` GitHub Actions
 workflow.
 
+For a quick listen on Windows, `dotnet run --project TestApp` opens a small
+test app (an MP3 path can also be passed on the command line, or a file dropped
+on the window). It reports what the file contains (format, bitrates, stereo
+modes, VBR header, encoder), decodes it end to end to check for errors, and
+plays it or converts it to WAV with either NLayer decoder path, or with Windows
+Media Foundation for comparison.
+
 Assemblies are strong-named with `NLayerStrongNameKey.snk` (checked into the
 repo root). Compiler warnings are treated as errors; the broader .NET
 code-analysis (CA) analyzers are not enabled — turning them on surfaces ~110

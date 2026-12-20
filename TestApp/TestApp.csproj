@@ -8,4 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="..\NLayer.NAudioSupport\NLayer.NAudioSupport.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- WasapiPlayer for playback and MediaFoundationReader as a reference decoder.
+         Only this sample app uses it; NLayer.NAudioSupport still needs just NAudio.Core. -->
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+  </ItemGroup>
 </Project>
