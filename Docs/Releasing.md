@@ -107,8 +107,12 @@ The tag push triggers the workflow, which:
 - creates a **GitHub Release** `v2.1.0` with the body taken from the
   `RELEASE_NOTES.md` section.
 
-After release, add a fresh `### Unreleased` section to `RELEASE_NOTES.md` for the
-next cycle.
+After release, in one PR: add a fresh `### Unreleased` section to
+`RELEASE_NOTES.md` for the next cycle, and bump `<VersionPrefix>` to the next
+patch version (e.g. `2.1.0` → `2.1.1`). Pre-releases are `<VersionPrefix>-<suffix>`,
+and NuGet sorts `2.1.0-preview.N` *below* the `2.1.0` just shipped, so without
+the bump a preview would never be offered as an update. The final release's
+step 1 then only bumps further if the next release is a minor or major one.
 
 ---
 

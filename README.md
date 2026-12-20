@@ -114,7 +114,9 @@ the repository.
 - **Final release:** bump `<VersionPrefix>`, rename the `### Unreleased`
   heading in `RELEASE_NOTES.md` to `### <version> (DD MMM YYYY)`, commit, then
   push a matching `v<version>` tag (e.g. `v2.0.0`). The workflow packs, pushes
-  to NuGet, and creates a GitHub Release.
+  to NuGet, and creates a GitHub Release. Afterwards, add a new
+  `### Unreleased` section and bump `<VersionPrefix>` to the next patch
+  version, so pre-releases sort above the release just shipped.
 
 See [`Docs/Releasing.md`](Docs/Releasing.md) for the full step-by-step guide,
 trusted-publishing setup, and troubleshooting.

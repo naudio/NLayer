@@ -12,6 +12,8 @@ section matching the version being shipped:
 <!-- Lines wrapped in HTML comments are stripped before the notes reach NuGet
      and the GitHub Release, so use them for contributor-facing reminders. -->
 
+### Unreleased
+
 ### 3.1.0 (20 Dec 2026)
 
 - **Fixed Layer III short blocks scaling the top scalefactor band with the
