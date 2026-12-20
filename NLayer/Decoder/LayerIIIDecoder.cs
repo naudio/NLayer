@@ -1629,57 +1629,34 @@ namespace NLayer.Decoder
                     #region Short Processing
 
                     // short processing requires that each window be looked at separately... they are interleaved, so it gets really interesting...
-                    // on the plus side, whichever window the {lastValueIdx} is in is already found... :)
                     else
                     {
-                        // find where each window starts intensity processing
+                        // For each window, find the highest band in which the right channel
+                        // has a non-zero line. Intensity stereo applies only to the bands
+                        // above it; -1 means the window is empty from sStart up.
                         var sSfb = new int[] { -1, -1, -1 };
                         int window;
-                        if (lastValueIdx > -1)
+                        for (window = 0; window < 3; window++)
                         {
-                            sfb = _cbLookupS[lastValueIdx];
-                            window = _cbwLookupS[lastValueIdx];
-                            sSfb[window] = sfb;
-                        }
-                        else
-                        {
-                            sfb = 12;
-                            window = 3; // NB: 3 is correct!
-                        }
-
-                        window = (window - 1) % 3;
-                        for (; sfb >= sStart && window >= 0; window = (window - 1) % 3)
-                        {
-                            if (sSfb[window] != -1)
+                            for (sfb = 12; sfb >= sStart && sSfb[window] == -1; sfb--)
                             {
-                                if (sSfb[0] != -1 && sSfb[1] != -1 && sSfb[2] != -1)
+                                var width = _sfBandIndexS[sfb + 1] - _sfBandIndexS[sfb];
+                                var i = _sfBandIndexS[sfb] * 3 + width * window;
+                                for (var end = i + width; i < end; i++)
                                 {
-                                    break;
-                                }
-                                continue;
-                            }
-
-                            var width = _sfBandIndexS[sfb + 1] - _sfBandIndexS[sfb];
-                            var i = _sfBandIndexS[sfb] * 3 + width * (window + 1);
-
-                            while (--width >= -1)
-                            {
-                                if (_samples[1][--i] != 0f)
-                                {
-                                    sSfb[window] = sfb;
-                                    break;
+                                    if (_samples[1][i] != 0f)
+                                    {
+                                        sSfb[window] = sfb;
+                                        break;
+                                    }
                                 }
                             }
-
-                            if (window == 0)
-                            {
-                                --sfb;
-                            }
                         }
 
-                        // now apply the intensity processing for each window & scalefactor band
-                        sfb = sStart;
-                        for (; sfb < 12; sfb++)
+                        // now apply the intensity processing for each window & scalefactor band.
+                        // Band 12 has no scalefactors of its own, so it uses band 11's
+                        // intensity positions.
+                        for (sfb = sStart; sfb < 13; sfb++)
                         {
                             var width = _sfBandIndexS[sfb + 1] - _sfBandIndexS[sfb];
                             var i = _sfBandIndexS[sfb] * 3;
@@ -1688,7 +1665,7 @@ namespace NLayer.Decoder
                             {
                                 if (sfb > sSfb[window])
                                 {
-                                    var isPos = _scalefac[1][window][sfb];
+                                    var isPos = _scalefac[1][window][Math.Min(sfb, 11)];
                                     if (isPos >= 7)
                                     {
                                         if (midSide)
@@ -1719,32 +1696,6 @@ namespace NLayer.Decoder
                                 }
 
                                 i += width;
-                            }
-                        }
-
-                        // do final short processing
-                        var finalWidth = _sfBandIndexS[13] - _sfBandIndexS[12];
-                        for (window = 0; window < 3; window++)
-                        {
-                            var isPos = _scalefac[1][window][11];
-                            if (isPos >= 7)
-                            {
-                                if (midSide)
-                                {
-                                    ApplyMidSide(_sfBandIndexS[11] * 3 + finalWidth * window, finalWidth);
-                                }
-                                else
-                                {
-                                    ApplyFullStereo(_sfBandIndexS[11] * 3 + finalWidth * window, finalWidth);
-                                }
-                            }
-                            else if (lsf)
-                            {
-                                ApplyLsfIStereo(_sfBandIndexS[11] * 3 + finalWidth * window, finalWidth, isPos, _scalefacCompress[gr][0]);
-                            }
-                            else
-                            {
-                                ApplyIStereo(_sfBandIndexS[11] * 3 + finalWidth * window, finalWidth, isPos);
                             }
                         }
                     }
