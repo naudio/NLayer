@@ -7,9 +7,11 @@ namespace NLayer.Tests
     internal enum Layer3Block { Long, Short, Mixed }
 
     /// <summary>
-    /// One channel of a hand-built Layer III granule. Spectral values are 0 or 1
-    /// and are all coded in the count1 region with table B (big_values = 0), so
-    /// a fixture can place energy on exact lines without a Huffman encoder.
+    /// One channel of a hand-built Layer III granule. Spectral values are 0 or 1.
+    /// By default they are all coded in the count1 region with table B
+    /// (big_values = 0), so a fixture can place energy on exact lines without a
+    /// full Huffman encoder. <see cref="BigValues"/> optionally codes the first
+    /// lines as big_values pairs with table 0 (all zero) or table 1.
     /// </summary>
     internal sealed class Layer3Channel
     {
@@ -24,9 +26,27 @@ namespace NLayer.Tests
 
         public int[] SubblockGain { get; } = new int[3];
 
+        /// <summary>Number of big_values pairs (lines 0 to 2 * BigValues - 1).</summary>
+        public int BigValues { get; set; }
+
+        /// <summary>table_select per region: 0 or 1 (three for long blocks, two otherwise).</summary>
+        public int[] TableSelect { get; } = new int[3];
+
+        /// <summary>
+        /// The first line of big_values region 1 (and region 2, for long blocks)
+        /// that the encoder assumes. Short blocks carry no region information.
+        /// </summary>
+        public int Region1Start { get; set; } = 576;
+        public int Region2Start { get; set; } = 576;
+
         public Layer3Channel Clone()
         {
-            var c = new Layer3Channel { GlobalGain = GlobalGain, ScalefacCompress = ScalefacCompress };
+            var c = new Layer3Channel
+            {
+                GlobalGain = GlobalGain, ScalefacCompress = ScalefacCompress, BigValues = BigValues,
+                Region1Start = Region1Start, Region2Start = Region2Start,
+            };
+            Array.Copy(TableSelect, c.TableSelect, 3);
             Array.Copy(Lines, c.Lines, Lines.Length);
             c.Scalefactors.AddRange(Scalefactors);
             Array.Copy(SubblockGain, c.SubblockGain, 3);
@@ -45,8 +65,9 @@ namespace NLayer.Tests
     }
 
     /// <summary>
-    /// Builds Layer III streams by hand: MPEG-1 at 44.1 kHz / 320 kbps or MPEG-2
-    /// at 22.05 kHz / 160 kbps, mono or stereo, with long, short or mixed blocks.
+    /// Builds Layer III streams by hand: MPEG-1 at 44.1 kHz / 320 kbps, MPEG-2
+    /// at 22.05 kHz / 160 kbps or MPEG-2.5 at 8 kHz / 64 kbps, mono or stereo, with
+    /// long, short or mixed blocks.
     /// Every frame is identical, and each MPEG-1 frame repeats the same content
     /// in both granules.
     /// </summary>
@@ -57,6 +78,8 @@ namespace NLayer.Tests
         public static readonly int[] Mpeg1ShortBands = { 0, 4, 8, 12, 16, 22, 30, 40, 52, 66, 84, 106, 136, 192 };
         public static readonly int[] Mpeg2LongBands = { 0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238, 284, 336, 396, 464, 522, 576 };
         public static readonly int[] Mpeg2ShortBands = { 0, 4, 8, 12, 18, 24, 32, 42, 56, 74, 100, 132, 174, 192 };
+        public static readonly int[] Mpeg25EightKhzLongBands = { 0, 12, 24, 36, 48, 60, 72, 88, 108, 132, 160, 192, 232, 280, 336, 400, 476, 566, 568, 570, 572, 574, 576 };
+        public static readonly int[] Mpeg25EightKhzShortBands = { 0, 8, 16, 24, 36, 52, 72, 96, 124, 160, 162, 164, 166, 192 };
 
         /// <summary>First line of window <paramref name="window"/> of a short band.</summary>
         public static int ShortCellStart(int[] shortBands, int band, int window) =>
@@ -67,11 +90,13 @@ namespace NLayer.Tests
         /// <summary>Channel mode bits: 00 stereo, 01 joint stereo, 11 mono.</summary>
         public const int Stereo = 0b00, JointStereo = 0b01, Mono = 0b11;
 
+        /// <param name="eightKhz">MPEG-2.5 at 8 kHz instead of MPEG-2 at 22.05 kHz (ignored for MPEG-1).</param>
         public static byte[] Build(bool mpeg1, int channelMode, int modeExtension, Layer3Block block,
-                                   Layer3Channel[] channels, int frameCount)
+                                   Layer3Channel[] channels, int frameCount, bool eightKhz = false)
         {
-            var sampleRate = mpeg1 ? 44100 : 22050;
-            var bitrate = mpeg1 ? 320000 : 160000;
+            eightKhz &= !mpeg1;
+            var sampleRate = mpeg1 ? 44100 : eightKhz ? 8000 : 22050;
+            var bitrate = mpeg1 ? 320000 : eightKhz ? 64000 : 160000;
             var frameLength = (mpeg1 ? 144 : 72) * bitrate / sampleRate;
             var granules = mpeg1 ? 2 : 1;
 
@@ -80,16 +105,18 @@ namespace NLayer.Tests
             {
                 main[ch] = new BitWriter();
                 foreach (var (value, bits) in channels[ch].Scalefactors) main[ch].Write(value, bits);
-                Count1(channels[ch].Lines, main[ch]);
+                BigValuePairs(channels[ch], main[ch]);
+                Count1(channels[ch].Lines, 2 * channels[ch].BigValues, main[ch]);
             }
 
             var frame = new BitWriter();
 
-            // Header: sync, version, Layer III, no CRC, bitrate index 14, sample rate
-            // index 0, no padding, private 0, mode, mode extension, 0000.
-            frame.Write(mpeg1 ? 0xFFFB : 0xFFF3, 16);
-            frame.Write(14, 4);
-            frame.Write(0, 2);
+            // Header: sync, version (MPEG-1, MPEG-2 or MPEG-2.5), Layer III, no CRC,
+            // bitrate index, sample rate index, no padding, private 0, mode, mode
+            // extension, 0000.
+            frame.Write(mpeg1 ? 0xFFFB : eightKhz ? 0xFFE3 : 0xFFF3, 16);
+            frame.Write(eightKhz ? 8 : 14, 4);
+            frame.Write(eightKhz ? 2 : 0, 2);
             frame.Write(0, 2);
             frame.Write(channelMode, 2);
             frame.Write(modeExtension, 2);
@@ -105,11 +132,12 @@ namespace NLayer.Tests
                 {
                     var c = channels[ch];
                     frame.Write(main[ch].BitCount, 12);           // part2_3_length
-                    frame.Write(0, 9);                            // big_values
+                    frame.Write(c.BigValues, 9);
                     frame.Write(c.GlobalGain, 8);
                     frame.Write(c.ScalefacCompress, mpeg1 ? 4 : 9);
                     if (block == Layer3Block.Long)
                     {
+                        if (c.BigValues != 0) throw new NotSupportedException("big_values with long blocks");
                         frame.Write(0, 1);                        // window_switching_flag
                         frame.Write(0, 15);                       // table_select x 3
                         frame.Write(0, 4);                        // region0_count
@@ -120,7 +148,8 @@ namespace NLayer.Tests
                         frame.Write(1, 1);                        // window_switching_flag
                         frame.Write(2, 2);                        // block_type: short
                         frame.Write(block == Layer3Block.Mixed ? 1 : 0, 1);
-                        frame.Write(0, 10);                       // table_select x 2
+                        frame.Write(c.TableSelect[0], 5);
+                        frame.Write(c.TableSelect[1], 5);
                         foreach (var g in c.SubblockGain) frame.Write(g, 3);
                     }
                     if (mpeg1) frame.Write(0, 1);                 // preflag
@@ -144,20 +173,50 @@ namespace NLayer.Tests
         }
 
         /// <summary>
-        /// Codes 0/1 values as count1 table B quads up to the last non-zero line.
-        /// Table B is a fixed 4-bit code (15 - vwxy), followed by a sign bit
-        /// (0 = positive) for each non-zero value.
+        /// Codes the big_values pairs. Table 0 codes only zeros, with no bits. Table 1
+        /// (ISO 11172-3 table B.7) codes (0,0) as 1, (1,0) as 01, (0,1) as 001 and
+        /// (1,1) as 000, each followed by a sign bit (0 = positive) per non-zero value.
         /// </summary>
-        private static void Count1(int[] lines, BitWriter bw)
+        private static void BigValuePairs(Layer3Channel c, BitWriter bw)
+        {
+            for (var i = 0; i < 2 * c.BigValues; i += 2)
+            {
+                var region = i < c.Region1Start ? 0 : i < c.Region2Start ? 1 : 2;
+                int x = c.Lines[i], y = c.Lines[i + 1];
+                switch (c.TableSelect[region])
+                {
+                    case 0:
+                        if (x != 0 || y != 0) throw new ArgumentException($"table 0 cannot code line {i} or {i + 1}");
+                        break;
+                    case 1:
+                        if ((x | y) > 1) throw new ArgumentException("table 1 values must be 0 or 1");
+                        if (x == 0 && y == 0) bw.Write(0b1, 1);
+                        else if (x == 1 && y == 0) bw.Write(0b01, 2);
+                        else if (x == 0 && y == 1) bw.Write(0b001, 3);
+                        else bw.Write(0b000, 3);
+                        bw.Write(0, x + y);
+                        break;
+                    default:
+                        throw new NotSupportedException($"table {c.TableSelect[region]}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Codes 0/1 values from <paramref name="start"/> as count1 table B quads up to
+        /// the last non-zero line. Table B is a fixed 4-bit code (15 - vwxy), followed
+        /// by a sign bit (0 = positive) for each non-zero value.
+        /// </summary>
+        private static void Count1(int[] lines, int start, BitWriter bw)
         {
             var last = Array.FindLastIndex(lines, v => v != 0);
-            for (var q = 0; 4 * q <= last; q++)
+            for (var i = start; i <= last; i += 4)
             {
                 var code = 0;
                 var nonZero = 0;
                 for (var k = 0; k < 4; k++)
                 {
-                    var v = lines[4 * q + k];
+                    var v = lines[i + k];
                     if (v != 0 && v != 1) throw new ArgumentException("count1 values must be 0 or 1");
                     code = (code << 1) | v;
                     nonZero += v;
