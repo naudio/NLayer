@@ -42,6 +42,10 @@ namespace NLayer.Decoder
     {
         const int SSLIMIT = 18;
 
+        // In a mixed block the two lowest subbands (36 lines) are long blocks and the
+        // rest are short blocks, at every sample rate.
+        const int MIXED_LONG_LINES = SSLIMIT * 2;
+
         #region Child Classes
 
         // This class is based on the Fluendo hybrid logic.
@@ -1043,6 +1047,15 @@ namespace NLayer.Decoder
         readonly int[] _lsfSlen = new int[4];
         readonly int[] _lsfScalefacBuf = new int[54];
 
+        // The scalefactor length of each entry in _lsfScalefacBuf, so the right
+        // channel's illegal intensity positions can be recorded alongside it.
+        readonly int[] _lsfSlenBuf = new int[54];
+
+        // MPEG-2 intensity stereo: for each right-channel band (window, cb), the
+        // illegal intensity position, (1 << slen) - 1. Both channels write it, but the
+        // right channel is read last, so its values are the ones Stereo sees.
+        readonly int[][] _lsfIllegalIsPos = { new int[13], new int[13], new int[13], new int[23] };
+
         static readonly int[][][] _sfbBlockCntTab = {
                                                         new int[][] { new int[] { 6, 5, 5, 5 },   new int[] { 9, 9, 9, 9 },    new int[] { 6, 9, 9, 9 }   },
                                                         new int[][] { new int[] { 6, 5, 7, 3 },   new int[] { 9, 9, 12, 6 },   new int[] { 6, 9, 12, 6 }  },
@@ -1291,6 +1304,10 @@ namespace NLayer.Decoder
             var blkCnt = _sfbBlockCntTab[blockNumber][blockTypeNumber];
             for (int i = 0; i < 4; i++)
             {
+                for (int j = 0; j < blkCnt[i]; j++)
+                {
+                    _lsfSlenBuf[k + j] = slen[i];
+                }
                 if (slen[i] != 0)
                 {
                     for (int j = 0; j < blkCnt[i]; j++, k++)
@@ -1311,8 +1328,11 @@ namespace NLayer.Decoder
             {
                 if (_mixedBlockFlag[gr][ch])
                 {
-                    for (; sfb < 8; sfb++)
+                    // MPEG-2 mixed blocks have 6 long bands (the first block count),
+                    // not MPEG-1's 8, before short band 3
+                    for (; sfb < 6; sfb++)
                     {
+                        _lsfIllegalIsPos[3][sfb] = (1 << _lsfSlenBuf[k]) - 1;
                         _scalefac[ch][3][sfb] = buffer[k++];
                     }
                     sfb = 3;
@@ -1322,6 +1342,7 @@ namespace NLayer.Decoder
                 {
                     for (int window = 0; window < 3; window++)
                     {
+                        _lsfIllegalIsPos[window][sfb] = (1 << _lsfSlenBuf[k]) - 1;
                         _scalefac[ch][window][sfb] = buffer[k++];
                     }
                 }
@@ -1333,6 +1354,7 @@ namespace NLayer.Decoder
             {
                 for (; sfb < 21; sfb++)
                 {
+                    _lsfIllegalIsPos[3][sfb] = (1 << _lsfSlenBuf[k]) - 1;
                     _scalefac[ch][3][sfb] = buffer[k++];
                 }
                 _scalefac[ch][3][22] = 0;
@@ -1448,7 +1470,7 @@ namespace NLayer.Decoder
             {
                 int cb, window;
 
-                if (_blockSplitFlag[gr][ch] && _blockType[gr][ch] == 2 && !(_mixedBlockFlag[gr][ch] && idx < _sfBandIndexL[8]))
+                if (_blockSplitFlag[gr][ch] && _blockType[gr][ch] == 2 && !(_mixedBlockFlag[gr][ch] && idx < MIXED_LONG_LINES))
                 {
                     // short / mixed short section
                     cb = _cbLookupS[idx];
@@ -1506,14 +1528,14 @@ namespace NLayer.Decoder
 
                 if ((chanModeExt & 0x1) == 1)
                 {
-                    // do the intensity stereo processing
+                    // Intensity stereo: in each band above the highest band in which the
+                    // right channel has a non-zero line, the right channel is coded as an
+                    // intensity position. Every band at or below it, and every band whose
+                    // position is the illegal value, gets the ordinary mid/side or plain
+                    // stereo processing. Short blocks find that boundary per window.
 
-                    #region Common Processing
-
-                    // find the highest sample index with a value in channel 1
-                    //   - now each step only has to start from there
                     int lastValueIdx = -1;
-                    for (int i = SBLIMIT * SSLIMIT - (SBLIMIT + 1); i >= 0; i--)
+                    for (int i = SBLIMIT * SSLIMIT - 1; i >= 0; i--)
                     {
                         if (_samples[1][i] != 0f)
                         {
@@ -1522,123 +1544,34 @@ namespace NLayer.Decoder
                         }
                     }
 
-                    // figure up which passes we'll need and for which ranges
-                    int lEnd = -1, sStart = -1;
                     if (_blockSplitFlag[gr][0] && _blockType[gr][0] == 2)
                     {
+                        int sStart = 0;
+
                         if (_mixedBlockFlag[gr][0])
                         {
-                            // 0 through 8 of long, then 3 through 12 of short
-                            if (lastValueIdx < _sfBandIndexL[8])
+                            // the long bands below MIXED_LONG_LINES: if the right channel has
+                            // anything in the short part, none of them is intensity coded
+                            var boundary = lastValueIdx >= MIXED_LONG_LINES ? int.MaxValue
+                                         : lastValueIdx > -1 ? _cbLookupL[lastValueIdx]
+                                         : -1;
+                            for (var sfb = 0; _sfBandIndexL[sfb] < MIXED_LONG_LINES; sfb++)
                             {
-                                lEnd = 8;
+                                var start = _sfBandIndexL[sfb];
+                                var width = Math.Min(_sfBandIndexL[sfb + 1], MIXED_LONG_LINES) - start;
+                                ApplyStereoBand(start, width, sfb > boundary, 3, sfb, gr, midSide, lsf);
                             }
+
+                            // the short part starts at short band 3
                             sStart = 3;
                         }
-                        else
-                        {
-                            // 0 through 12 of short
-                            sStart = 0;
-                        }
-                    }
-                    else
-                    {
-                        // 0 through 21 of long
-                        lEnd = 21;
-                    }
 
-                    #endregion
-
-                    #region Long Processing
-
-                    // long processing is far simpler than short...  just process from the start of the scalefactor band after the last non-zero sample
-                    // we also don't have to mess with "finding" again; it was done above
-                    var sfb = 0;
-                    if (lastValueIdx > -1)
-                    {
-                        sfb = _cbLookupL[lastValueIdx] + 1;
-                    }
-
-                    // make sure we do the mid/side processing on the lower bands (if needed)
-                    if (sfb > 0 && sStart == -1)
-                    {
-                        if (midSide)
-                        {
-                            ApplyMidSide(0, _sfBandIndexL[sfb]);
-                        }
-                        else
-                        {
-                            ApplyFullStereo(0, _sfBandIndexL[sfb]);
-                        }
-                    }
-
-                    // now process the intensity bands
-                    for (; sfb < lEnd; sfb++)
-                    {
-                        var i = _sfBandIndexL[sfb];
-                        var width = _sfBandIndexL[sfb + 1] - _sfBandIndexL[sfb];
-                        var isPos = _scalefac[1][3][sfb];
-                        if (isPos >= 7)
-                        {
-                            if (midSide)
-                            {
-                                ApplyMidSide(i, width);
-                            }
-                            else
-                            {
-                                ApplyFullStereo(i, width);
-                            }
-                        }
-                        else if (lsf)
-                        {
-                            ApplyLsfIStereo(i, width, isPos, _scalefacCompress[gr][0]);
-                        }
-                        else
-                        {
-                            ApplyIStereo(i, width, isPos);
-                        }
-                    }
-
-                    if (sStart <= -1)
-                    {
-                        // do final long processing
-                        var isPos = _scalefac[1][3][20];
-                        if (isPos >= 7)
-                        {
-                            if (midSide)
-                            {
-                                ApplyMidSide(_sfBandIndexL[21], 576 - _sfBandIndexL[21]);
-                            }
-                            else
-                            {
-                                ApplyFullStereo(_sfBandIndexL[21], 576 - _sfBandIndexL[21]);
-                            }
-                        }
-                        else if (lsf)
-                        {
-                            ApplyLsfIStereo(_sfBandIndexL[21], 576 - _sfBandIndexL[21], isPos, _scalefacCompress[gr][0]);
-                        }
-                        else
-                        {
-                            ApplyIStereo(_sfBandIndexL[21], 576 - _sfBandIndexL[21], isPos);
-                        }
-                    }
-
-                    #endregion
-
-                    #region Short Processing
-
-                    // short processing requires that each window be looked at separately... they are interleaved, so it gets really interesting...
-                    else
-                    {
                         // For each window, find the highest band in which the right channel
-                        // has a non-zero line. Intensity stereo applies only to the bands
-                        // above it; -1 means the window is empty from sStart up.
+                        // has a non-zero line; -1 means the window is empty from sStart up.
                         var sSfb = new int[] { -1, -1, -1 };
-                        int window;
-                        for (window = 0; window < 3; window++)
+                        for (var window = 0; window < 3; window++)
                         {
-                            for (sfb = 12; sfb >= sStart && sSfb[window] == -1; sfb--)
+                            for (var sfb = 12; sfb >= sStart && sSfb[window] == -1; sfb--)
                             {
                                 var width = _sfBandIndexS[sfb + 1] - _sfBandIndexS[sfb];
                                 var i = _sfBandIndexS[sfb] * 3 + width * window;
@@ -1653,54 +1586,30 @@ namespace NLayer.Decoder
                             }
                         }
 
-                        // now apply the intensity processing for each window & scalefactor band.
                         // Band 12 has no scalefactors of its own, so it uses band 11's
                         // intensity positions.
-                        for (sfb = sStart; sfb < 13; sfb++)
+                        for (var sfb = sStart; sfb < 13; sfb++)
                         {
                             var width = _sfBandIndexS[sfb + 1] - _sfBandIndexS[sfb];
                             var i = _sfBandIndexS[sfb] * 3;
-
-                            for (window = 0; window < 3; window++)
+                            for (var window = 0; window < 3; window++, i += width)
                             {
-                                if (sfb > sSfb[window])
-                                {
-                                    var isPos = _scalefac[1][window][Math.Min(sfb, 11)];
-                                    if (isPos >= 7)
-                                    {
-                                        if (midSide)
-                                        {
-                                            ApplyMidSide(i, width);
-                                        }
-                                        else
-                                        {
-                                            ApplyFullStereo(i, width);
-                                        }
-                                    }
-                                    else if (lsf)
-                                    {
-                                        ApplyLsfIStereo(i, width, isPos, _scalefacCompress[gr][0]);
-                                    }
-                                    else
-                                    {
-                                        ApplyIStereo(i, width, isPos);
-                                    }
-                                }
-                                else if (midSide)
-                                {
-                                    ApplyMidSide(i, width);
-                                }
-                                else
-                                {
-                                    ApplyFullStereo(i, width);
-                                }
-
-                                i += width;
+                                ApplyStereoBand(i, width, sfb > sSfb[window], window, Math.Min(sfb, 11), gr, midSide, lsf);
                             }
                         }
                     }
-
-                    #endregion
+                    else
+                    {
+                        // Long blocks. Band 21 has no scalefactor of its own, so it uses
+                        // band 20's intensity position.
+                        var boundary = lastValueIdx > -1 ? _cbLookupL[lastValueIdx] : -1;
+                        for (var sfb = 0; sfb < 22; sfb++)
+                        {
+                            var start = _sfBandIndexL[sfb];
+                            var width = _sfBandIndexL[sfb + 1] - start;
+                            ApplyStereoBand(start, width, sfb > boundary, 3, Math.Min(sfb, 20), gr, midSide, lsf);
+                        }
+                    }
                 }
                 else if (midSide)
                 {
@@ -1717,6 +1626,45 @@ namespace NLayer.Decoder
             {
                 // this is a no-op most of the time
                 ApplyFullStereo(0, SSLIMIT * SBLIMIT);
+            }
+        }
+
+        /// <summary>
+        /// Stereo-processes one band (or one window of a short band) of an intensity
+        /// stereo granule. <paramref name="window"/> is 0-2 for a short-block window
+        /// or 3 for a long band; <paramref name="posSfb"/> is the band whose right
+        /// channel scalefactor holds the intensity position.
+        /// </summary>
+        void ApplyStereoBand(int i, int width, bool intensity, int window, int posSfb, int gr, bool midSide, bool lsf)
+        {
+            if (intensity)
+            {
+                var isPos = _scalefac[1][window][posSfb];
+                if (lsf)
+                {
+                    // MPEG-2: the illegal position is the largest value the band's
+                    // scalefactor length can hold
+                    if (isPos != _lsfIllegalIsPos[window][posSfb])
+                    {
+                        // intensity_scale comes from the right channel's scalefac_compress
+                        ApplyLsfIStereo(i, width, isPos, _scalefacCompress[gr][1]);
+                        return;
+                    }
+                }
+                else if (isPos < 7)
+                {
+                    ApplyIStereo(i, width, isPos);
+                    return;
+                }
+            }
+
+            if (midSide)
+            {
+                ApplyMidSide(i, width);
+            }
+            else
+            {
+                ApplyFullStereo(i, width);
             }
         }
 
