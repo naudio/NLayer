@@ -26,6 +26,15 @@ section matching the version being shipped:
   where the right channel had data. The search for where intensity coding
   starts in each window also stopped after one band, so windows could be
   intensity-coded over right-channel data.
+- **Fixed Layer III intensity stereo in long and mixed blocks, and in MPEG-2**
+  (issue #67). Long blocks ignored right-channel data in the top 33 lines and
+  always intensity-coded the top band; mixed blocks could leave their long
+  part without mid/side processing. In MPEG-2 (16-24 kHz) and MPEG-2.5,
+  intensity positions from 7 up were treated as illegal and the real illegal
+  value was ignored, and the intensity scale was taken from the left channel
+  instead of the right.
+- **Fixed MPEG-2 Layer III mixed blocks** using the wrong long/short split
+  (line 54 instead of 36) and reading 8 long-band scalefactors instead of 6.
 
 ### 3.0.1 (4 Nov 2026)
 

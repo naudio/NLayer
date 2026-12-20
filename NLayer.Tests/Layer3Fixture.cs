@@ -1,0 +1,216 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace NLayer.Tests
+{
+    internal enum Layer3Block { Long, Short, Mixed }
+
+    /// <summary>
+    /// One channel of a hand-built Layer III granule. Spectral values are 0 or 1
+    /// and are all coded in the count1 region with table B (big_values = 0), so
+    /// a fixture can place energy on exact lines without a Huffman encoder.
+    /// </summary>
+    internal sealed class Layer3Channel
+    {
+        public int[] Lines { get; } = new int[576];
+        public int GlobalGain { get; set; } = 190;
+
+        /// <summary>4 bits for MPEG-1, 9 bits for MPEG-2.</summary>
+        public int ScalefacCompress { get; set; }
+
+        /// <summary>The scalefactor (part 2) bits, in bitstream order.</summary>
+        public List<(int value, int bits)> Scalefactors { get; } = new List<(int value, int bits)>();
+
+        public int[] SubblockGain { get; } = new int[3];
+
+        public Layer3Channel Clone()
+        {
+            var c = new Layer3Channel { GlobalGain = GlobalGain, ScalefacCompress = ScalefacCompress };
+            Array.Copy(Lines, c.Lines, Lines.Length);
+            c.Scalefactors.AddRange(Scalefactors);
+            Array.Copy(SubblockGain, c.SubblockGain, 3);
+            return c;
+        }
+
+        public void Fill(int start, int count)
+        {
+            for (var i = 0; i < count; i++) Lines[start + i] = 1;
+        }
+
+        public void AddScalefactors(int count, int bits, int value = 0)
+        {
+            for (var i = 0; i < count; i++) Scalefactors.Add((value, bits));
+        }
+    }
+
+    /// <summary>
+    /// Builds Layer III streams by hand: MPEG-1 at 44.1 kHz / 320 kbps or MPEG-2
+    /// at 22.05 kHz / 160 kbps, mono or stereo, with long, short or mixed blocks.
+    /// Every frame is identical, and each MPEG-1 frame repeats the same content
+    /// in both granules.
+    /// </summary>
+    internal static class Layer3Fixture
+    {
+        // Scalefactor band edges (ISO 11172-3 table B.8, ISO 13818-3 table B.2).
+        public static readonly int[] Mpeg1LongBands = { 0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 52, 62, 74, 90, 110, 134, 162, 196, 238, 288, 342, 418, 576 };
+        public static readonly int[] Mpeg1ShortBands = { 0, 4, 8, 12, 16, 22, 30, 40, 52, 66, 84, 106, 136, 192 };
+        public static readonly int[] Mpeg2LongBands = { 0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238, 284, 336, 396, 464, 522, 576 };
+        public static readonly int[] Mpeg2ShortBands = { 0, 4, 8, 12, 18, 24, 32, 42, 56, 74, 100, 132, 174, 192 };
+
+        /// <summary>First line of window <paramref name="window"/> of a short band.</summary>
+        public static int ShortCellStart(int[] shortBands, int band, int window) =>
+            shortBands[band] * 3 + window * (shortBands[band + 1] - shortBands[band]);
+
+        public static int ShortCellWidth(int[] shortBands, int band) => shortBands[band + 1] - shortBands[band];
+
+        /// <summary>Channel mode bits: 00 stereo, 01 joint stereo, 11 mono.</summary>
+        public const int Stereo = 0b00, JointStereo = 0b01, Mono = 0b11;
+
+        public static byte[] Build(bool mpeg1, int channelMode, int modeExtension, Layer3Block block,
+                                   Layer3Channel[] channels, int frameCount)
+        {
+            var sampleRate = mpeg1 ? 44100 : 22050;
+            var bitrate = mpeg1 ? 320000 : 160000;
+            var frameLength = (mpeg1 ? 144 : 72) * bitrate / sampleRate;
+            var granules = mpeg1 ? 2 : 1;
+
+            var main = new BitWriter[channels.Length];
+            for (var ch = 0; ch < channels.Length; ch++)
+            {
+                main[ch] = new BitWriter();
+                foreach (var (value, bits) in channels[ch].Scalefactors) main[ch].Write(value, bits);
+                Count1(channels[ch].Lines, main[ch]);
+            }
+
+            var frame = new BitWriter();
+
+            // Header: sync, version, Layer III, no CRC, bitrate index 14, sample rate
+            // index 0, no padding, private 0, mode, mode extension, 0000.
+            frame.Write(mpeg1 ? 0xFFFB : 0xFFF3, 16);
+            frame.Write(14, 4);
+            frame.Write(0, 2);
+            frame.Write(0, 2);
+            frame.Write(channelMode, 2);
+            frame.Write(modeExtension, 2);
+            frame.Write(0, 4);
+
+            // Side info.
+            frame.Write(0, mpeg1 ? 9 : 8); // main_data_begin
+            frame.Write(0, mpeg1 ? (channels.Length == 1 ? 5 : 3) : (channels.Length == 1 ? 1 : 2));
+            if (mpeg1) frame.Write(0, 4 * channels.Length); // scfsi
+            for (var gr = 0; gr < granules; gr++)
+            {
+                for (var ch = 0; ch < channels.Length; ch++)
+                {
+                    var c = channels[ch];
+                    frame.Write(main[ch].BitCount, 12);           // part2_3_length
+                    frame.Write(0, 9);                            // big_values
+                    frame.Write(c.GlobalGain, 8);
+                    frame.Write(c.ScalefacCompress, mpeg1 ? 4 : 9);
+                    if (block == Layer3Block.Long)
+                    {
+                        frame.Write(0, 1);                        // window_switching_flag
+                        frame.Write(0, 15);                       // table_select x 3
+                        frame.Write(0, 4);                        // region0_count
+                        frame.Write(0, 3);                        // region1_count
+                    }
+                    else
+                    {
+                        frame.Write(1, 1);                        // window_switching_flag
+                        frame.Write(2, 2);                        // block_type: short
+                        frame.Write(block == Layer3Block.Mixed ? 1 : 0, 1);
+                        frame.Write(0, 10);                       // table_select x 2
+                        foreach (var g in c.SubblockGain) frame.Write(g, 3);
+                    }
+                    if (mpeg1) frame.Write(0, 1);                 // preflag
+                    frame.Write(0, 1);                            // scalefac_scale
+                    frame.Write(1, 1);                            // count1table_select: table B
+                }
+            }
+
+            for (var gr = 0; gr < granules; gr++)
+            {
+                foreach (var m in main) frame.Append(m);
+            }
+
+            var one = frame.ToArray(frameLength);
+            var data = new byte[one.Length * frameCount];
+            for (var i = 0; i < frameCount; i++)
+            {
+                Array.Copy(one, 0, data, i * one.Length, one.Length);
+            }
+            return data;
+        }
+
+        /// <summary>
+        /// Codes 0/1 values as count1 table B quads up to the last non-zero line.
+        /// Table B is a fixed 4-bit code (15 - vwxy), followed by a sign bit
+        /// (0 = positive) for each non-zero value.
+        /// </summary>
+        private static void Count1(int[] lines, BitWriter bw)
+        {
+            var last = Array.FindLastIndex(lines, v => v != 0);
+            for (var q = 0; 4 * q <= last; q++)
+            {
+                var code = 0;
+                var nonZero = 0;
+                for (var k = 0; k < 4; k++)
+                {
+                    var v = lines[4 * q + k];
+                    if (v != 0 && v != 1) throw new ArgumentException("count1 values must be 0 or 1");
+                    code = (code << 1) | v;
+                    nonZero += v;
+                }
+                bw.Write(15 - code, 4);
+                bw.Write(0, nonZero);
+            }
+        }
+
+        public static float[] Decode(byte[] mp3)
+        {
+            using var file = new MpegFile(new MemoryStream(mp3));
+            var samples = new List<float>();
+            var buffer = new float[4608];
+            int read;
+            while ((read = file.ReadSamples(buffer, 0, buffer.Length)) > 0)
+            {
+                for (var i = 0; i < read; i++) samples.Add(buffer[i]);
+            }
+            return samples.ToArray();
+        }
+
+        public static double Rms(float[] samples)
+        {
+            double sum = 0;
+            foreach (var s in samples) sum += (double)s * s;
+            return Math.Sqrt(sum / samples.Length);
+        }
+
+        // MSB-first bit writer.
+        private sealed class BitWriter
+        {
+            private readonly List<bool> _bits = new List<bool>();
+
+            public int BitCount => _bits.Count;
+
+            public void Write(int value, int bits)
+            {
+                for (var i = bits - 1; i >= 0; i--) _bits.Add(((value >> i) & 1) != 0);
+            }
+
+            public void Append(BitWriter other) => _bits.AddRange(other._bits);
+
+            public byte[] ToArray(int length)
+            {
+                if ((_bits.Count + 7) / 8 > length) throw new InvalidOperationException("frame overflow");
+                var bytes = new byte[length];
+                for (var i = 0; i < _bits.Count; i++)
+                {
+                    if (_bits[i]) bytes[i / 8] |= (byte)(0x80 >> (i % 8));
+                }
+                return bytes;
+            }
+        }
+    }
+}
