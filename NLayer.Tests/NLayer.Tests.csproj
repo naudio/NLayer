@@ -21,4 +21,9 @@
     <ProjectReference Include="..\NLayer.NAudioSupport\NLayer.NAudioSupport.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Real encoder output for the gapless and seek tests; see TestData/README.md. -->
+    <EmbeddedResource Include="TestData\*.mp3" LogicalName="NLayer.Tests.TestData.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

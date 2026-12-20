@@ -37,11 +37,20 @@ namespace NLayer.Tests
         /// </summary>
         public static byte[] WithITunSmpb(int audioFrames, int delay, int padding)
         {
+            return Concat(ITunSmpbTag(delay, padding, (long)audioFrames * SilentMp3.SamplesPerFrame), SilentMp3.Create(audioFrames));
+        }
+
+        /// <summary>
+        /// An ID3v2.3 tag holding only an <c>iTunSMPB</c> <c>TXXX</c> frame, to put in
+        /// front of any stream of frames.
+        /// </summary>
+        public static byte[] ITunSmpbTag(int delay, int padding, long sampleCount)
+        {
             // iTunes value layout: " <priming?> <delay> <padding> <sampleCount> ..."
             // all hex; the decoder reads field 1 (delay) and field 2 (padding).
             var value = string.Format(
                 " {0:X8} {1:X8} {2:X8} {3:X16}",
-                0, delay, padding, (long)audioFrames * SilentMp3.SamplesPerFrame);
+                0, delay, padding, sampleCount);
 
             // TXXX content: encoding byte (0 = Latin-1), description, NUL, value.
             using var content = new MemoryStream();
@@ -64,7 +73,7 @@ namespace NLayer.Tests
             WriteSyncSafe(tag, body.Length);
             tag.Write(body, 0, body.Length);
 
-            return Concat(tag.ToArray(), SilentMp3.Create(audioFrames));
+            return tag.ToArray();
         }
 
         private static byte[] BuildInfoFrame(int audioFrames, int delay, int padding)
@@ -125,7 +134,7 @@ namespace NLayer.Tests
             s.WriteByte((byte)(value & 0x7F));
         }
 
-        private static byte[] Concat(byte[] first, byte[] second)
+        internal static byte[] Concat(byte[] first, byte[] second)
         {
             var result = new byte[first.Length + second.Length];
             Buffer.BlockCopy(first, 0, result, 0, first.Length);
