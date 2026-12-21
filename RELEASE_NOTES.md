@@ -14,6 +14,19 @@ section matching the version being shipped:
 
 ### Unreleased
 
+- **Fixed Layer III frames being refused after a seek although their main data
+  had arrived.** When the bit reservoir refused a frame (its main data began
+  before the seek), it also discarded the bytes it had buffered, so the frames
+  after it looked short of data too. Runs of refused frames outlasted the seek
+  pre-roll, mostly in VBR files: about 0.5% of seeks in V2 and V4 music landed on
+  the wrong audio, and through NAudio's `Mp3FileReaderBase` (which pre-rolls
+  less) 11-18%, a few frames ahead of the position.
+- **Fixed MP3s with junk before the first frame reading as silent or at the
+  wrong sample rate.** A byte pattern in the junk that passed as a frame header
+  was taken as the first frame, setting the stream's format from it; decoding
+  it could also end the stream before any audio. The first frame must now be
+  followed by a matching frame where its length says.
+
 ### 3.1.0 (20 Dec 2026)
 
 - **Fixed Layer III short blocks scaling the top scalefactor band with the
