@@ -12,7 +12,7 @@ section matching the version being shipped:
 <!-- Lines wrapped in HTML comments are stripped before the notes reach NuGet
      and the GitHub Release, so use them for contributor-facing reminders. -->
 
-### Unreleased
+### 3.1.1 (21 Dec 2026)
 
 - **Fixed Layer III frames being refused after a seek although their main data
   had arrived.** When the bit reservoir refused a frame (its main data began
