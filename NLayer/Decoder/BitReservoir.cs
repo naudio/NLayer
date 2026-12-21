@@ -19,6 +19,9 @@ namespace NLayer.Decoder
         //  refused rather than decoded from whatever the ring held before the Reset (a seek, a resync).
         long _bytesSinceReset = 0L;
 
+        // The furthest back a frame's main data can begin: main_data_begin is 9 bits in MPEG-1 (8 in MPEG-2 and 2.5).
+        const int MaxMainDataBegin = 511;
+
         static int GetSlots(IMpegFrame frame)
         {
             var cnt = frame.FrameLength - 4;
@@ -69,7 +72,12 @@ namespace NLayer.Decoder
                 //  the Reset.
                 else
                 {
-                    _start = (originalEnd + overlap) % _buf.Length;
+                    // Keep what the next frame can reach back into: up to MaxMainDataBegin bytes before the end of what
+                    //  was just written, this frame's slots included. Discarding them would make the next frame look
+                    //  short of data too, so after a seek frames went on being refused long after their main data had
+                    //  arrived. Capping what is kept stops the unread span from wrapping the ring.
+                    var unread = (_end + 1 - _start + _buf.Length) % _buf.Length;
+                    _start = (_end + 1 - Math.Min(unread, MaxMainDataBegin) + _buf.Length) % _buf.Length;
                     return false;
                 }
             }

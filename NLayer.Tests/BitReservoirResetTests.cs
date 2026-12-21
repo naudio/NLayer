@@ -67,6 +67,55 @@ namespace NLayer.Tests
             }
         }
 
+        [Theory]
+        [InlineData(RealMp3.Stereo48k32)]
+        [InlineData(RealMp3.Mono24k8)]
+        public void After_a_reset_each_frame_is_accepted_as_soon_as_its_main_data_has_arrived(string fileName)
+        {
+            // A refused frame used to throw away the bytes buffered so far, so the frames after it looked short of
+            // data too and went on being refused long after their main data had arrived. That made seeks into VBR
+            // music land on the wrong audio whenever the pre-roll was shorter than such a run.
+            var frames = ReadFrames(RealMp3.WithoutInfoFrame(RealMp3.Load(fileName)));
+            var format = new WaveFormat(frames[0].SampleRate, 16, frames[0].ChannelMode == ChannelMode.Mono ? 1 : 2);
+            var buffer = new byte[9216];
+
+            for (var resetAfter = 1; resetAfter + Skip < frames.Count; resetAfter++)
+            {
+                using var decoder = new Mp3FrameDecompressor(format);
+                for (var i = 0; i < resetAfter; i++) decoder.DecompressFrame(frames[i], buffer, 0);
+                decoder.Reset();
+
+                var bytesSinceReset = 0;
+                for (var i = resetAfter + Skip; i < frames.Count && i < resetAfter + Skip + 16; i++)
+                {
+                    var expected = MainDataBegin(frames[i]) <= bytesSinceReset;
+                    var accepted = decoder.DecompressFrame(frames[i], buffer, 0) > 0;
+                    Assert.True(expected == accepted,
+                        $"reset after frame {resetAfter}, resumed at frame {resetAfter + Skip}: frame {i} " +
+                        $"(main_data_begin {MainDataBegin(frames[i])}, {bytesSinceReset} bytes since the reset) was " +
+                        (accepted ? "accepted" : "refused"));
+                    bytesSinceReset += MainDataBytes(frames[i]);
+                }
+            }
+        }
+
+        private static int SideInfoOffset(Mp3Frame frame) => frame.CrcPresent ? 6 : 4;
+
+        private static int MainDataBegin(Mp3Frame frame)
+        {
+            var o = SideInfoOffset(frame);
+            return frame.MpegVersion == NAudio.Wave.MpegVersion.Version1
+                ? (frame.RawData![o] << 1) | (frame.RawData[o + 1] >> 7)
+                : frame.RawData![o];
+        }
+
+        private static int MainDataBytes(Mp3Frame frame)
+        {
+            var mono = frame.ChannelMode == ChannelMode.Mono;
+            var sideInfo = frame.MpegVersion == NAudio.Wave.MpegVersion.Version1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+            return frame.FrameLength - SideInfoOffset(frame) - sideInfo;
+        }
+
         private static List<Mp3Frame> ReadFrames(byte[] data)
         {
             var frames = new List<Mp3Frame>();

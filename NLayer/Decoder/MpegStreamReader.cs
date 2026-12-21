@@ -118,6 +118,7 @@ namespace NLayer.Decoder
                                           || frame.BitRateIndex > 0
                                           )
                                        )
+                                   && (_first != null || IsFollowedByMatchingFrame(frame))
                                    )
                                 {
                                     if (!_canSeek)
@@ -493,6 +494,24 @@ namespace NLayer.Decoder
         }
 
         ReadBuffer _readBuf = new ReadBuffer(2048);
+
+        // Junk ahead of the audio (padding, a broken tag) can hold a byte pattern that passes as a frame header on its own,
+        //  and taking it as the first frame gives the stream that header's format. A real first frame is followed by
+        //  another of the same version, layer and sample rate exactly where its length says, unless it ends the stream.
+        //  Free format frames don't know their length yet, so they're taken as they are.
+        bool IsFollowedByMatchingFrame(MpegFrame frame)
+        {
+            if (frame.BitRateIndex == 0) return true;
+
+            var header = new byte[4];
+            if (Read(frame.Offset + frame.FrameLength, header, 0, 4) < 4) return true;
+
+            var next = MpegFrame.TrySync((uint)(header[0] << 24 | header[1] << 16 | header[2] << 8 | header[3]));
+            return next != null
+                && next.Version == frame.Version
+                && next.Layer == frame.Layer
+                && next.SampleRate == frame.SampleRate;
+        }
 
         internal int Read(long offset, byte[] buffer, int index, int count)
         {
