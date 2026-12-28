@@ -14,6 +14,11 @@ section matching the version being shipped:
 
 ### Unreleased
 
+- **Fixed wrong samples in 24 kHz Layer III files.** Long scalefactor band 17
+  ended at line 330 instead of 332 (ISO 13818-3 table B.2). Lines 330 and 331
+  took band 18's scalefactor, and a Huffman region starting at that boundary
+  switched tables two lines early, which garbled the higher lines.
+
 ### 3.1.1 (21 Dec 2026)
 
 - **Fixed Layer III frames being refused after a seek although their main data
