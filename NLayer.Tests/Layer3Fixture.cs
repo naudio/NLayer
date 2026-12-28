@@ -66,7 +66,7 @@ namespace NLayer.Tests
 
     /// <summary>
     /// Builds Layer III streams by hand: MPEG-1 at 44.1 kHz / 320 kbps, MPEG-2
-    /// at 22.05 kHz / 160 kbps or MPEG-2.5 at 8 kHz / 64 kbps, mono or stereo, with
+    /// at 22.05 or 24 kHz / 160 kbps or MPEG-2.5 at 8 kHz / 64 kbps, mono or stereo, with
     /// long, short or mixed blocks.
     /// Every frame is identical, and each MPEG-1 frame repeats the same content
     /// in both granules.
@@ -91,11 +91,14 @@ namespace NLayer.Tests
         public const int Stereo = 0b00, JointStereo = 0b01, Mono = 0b11;
 
         /// <param name="eightKhz">MPEG-2.5 at 8 kHz instead of MPEG-2 at 22.05 kHz (ignored for MPEG-1).</param>
+        /// <param name="twentyFourKhz">MPEG-2 at 24 kHz instead of 22.05 kHz (ignored for MPEG-1 and MPEG-2.5).</param>
         public static byte[] Build(bool mpeg1, int channelMode, int modeExtension, Layer3Block block,
-                                   Layer3Channel[] channels, int frameCount, bool eightKhz = false)
+                                   Layer3Channel[] channels, int frameCount, bool eightKhz = false,
+                                   bool twentyFourKhz = false)
         {
             eightKhz &= !mpeg1;
-            var sampleRate = mpeg1 ? 44100 : eightKhz ? 8000 : 22050;
+            twentyFourKhz &= !mpeg1 && !eightKhz;
+            var sampleRate = mpeg1 ? 44100 : eightKhz ? 8000 : twentyFourKhz ? 24000 : 22050;
             var bitrate = mpeg1 ? 320000 : eightKhz ? 64000 : 160000;
             var frameLength = (mpeg1 ? 144 : 72) * bitrate / sampleRate;
             var granules = mpeg1 ? 2 : 1;
@@ -116,7 +119,7 @@ namespace NLayer.Tests
             // extension, 0000.
             frame.Write(mpeg1 ? 0xFFFB : eightKhz ? 0xFFE3 : 0xFFF3, 16);
             frame.Write(eightKhz ? 8 : 14, 4);
-            frame.Write(eightKhz ? 2 : 0, 2);
+            frame.Write(eightKhz ? 2 : twentyFourKhz ? 1 : 0, 2);
             frame.Write(0, 2);
             frame.Write(channelMode, 2);
             frame.Write(modeExtension, 2);
